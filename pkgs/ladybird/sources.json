@@ -1,8 +1,8 @@
 {
-  "version": "2026.48.0",
-  "tag": "2026.48.0",
-  "rev": "5eb636e3ecfac0bdfdc6d56558cba8ac9b71d514",
-  "srcHash": "sha256-+6/8MgZtE8yesD5FNoEudyR0h/dLc/JEKeiP70D9p3w=",
+  "version": "2026.48.1",
+  "tag": "2026.48.1",
+  "rev": "0256d26e58ac5ef6c8ac66d0a526b3bb39ff0834",
+  "srcHash": "sha256-dGBk6gt47yAbEIoxzpbEn3+XN2uT8/rRHicQQCDntqo=",
   "cargoHash": "sha256-v8/n/wo1gOy9e3qBtbdrYdgiW8FOPPz1xoIpBxB4s7E=",
   "llvmLibc": {
     "rev": "e54169423e7ee5d8b41c2f1b6f7a59000c901ee0",
