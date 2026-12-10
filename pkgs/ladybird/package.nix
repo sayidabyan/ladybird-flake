@@ -60,10 +60,6 @@ let
   sources = lib.importJSON ./sources.json;
 
   llvm-libc = callPackage ./llvm-libc.nix { inherit (sources.llvmLibc) rev sha512; };
-in
-stdenv.mkDerivation (finalAttrs: {
-  pname = "ladybird";
-  inherit (sources) version;
 
   src = fetchFromGitHub {
     owner = "LadybirdBrowser";
@@ -72,6 +68,26 @@ stdenv.mkDerivation (finalAttrs: {
     inherit (sources) rev;
     hash = sources.srcHash;
   };
+
+  # Ladybird's code uses its own FFmpeg patches (e.g. AV_HWACCEL_FLAG_LADYBIRD_*), shipped in its
+  # vcpkg overlay port as 01xx-*.patch. Apply them from the release source so new or changed
+  # patches are picked up automatically. 0100 only renames symbol versions for the "-ladybird"
+  # library suffix, which this package doesn't use, so it's skipped.
+  ladybirdFFmpeg = ffmpeg.overrideAttrs (prev: {
+    postPatch = (prev.postPatch or "") + ''
+      for p in ${src}/Meta/CMake/vcpkg/overlay-ports/ffmpeg/01*.patch; do
+        [ -e "$p" ] || continue
+        case "$(basename "$p")" in 0100-*) continue ;; esac
+        echo "applying Ladybird FFmpeg patch $(basename "$p")"
+        patch -p1 < "$p"
+      done
+    '';
+  });
+in
+stdenv.mkDerivation (finalAttrs: {
+  pname = "ladybird";
+  inherit (sources) version;
+  inherit src;
 
   cargoDeps = rustPlatform.fetchCargoVendor {
     inherit (finalAttrs) pname version src;
@@ -139,20 +155,7 @@ stdenv.mkDerivation (finalAttrs: {
     brotli
     cpptrace
     fast-float
-    (ffmpeg.overrideAttrs (prev: {
-      # Ladybird's code uses its own FFmpeg patches (e.g. AV_HWACCEL_FLAG_LADYBIRD_*), shipped in its
-      # vcpkg overlay port as 01xx-*.patch. Apply them from the release source so new or changed
-      # patches are picked up automatically. 0100 only renames symbol versions for the "-ladybird"
-      # library suffix, which this package doesn't use, so it's skipped.
-      postPatch = (prev.postPatch or "") + ''
-        for p in ${finalAttrs.src}/Meta/CMake/vcpkg/overlay-ports/ffmpeg/01*.patch; do
-          [ -e "$p" ] || continue
-          case "$(basename "$p")" in 0100-*) continue ;; esac
-          echo "applying Ladybird FFmpeg patch $(basename "$p")"
-          patch -p1 < "$p"
-        done
-      '';
-    }))
+    ladybirdFFmpeg
     fontconfig
     harfbuzz
     libavif
@@ -223,6 +226,32 @@ stdenv.mkDerivation (finalAttrs: {
 
   # https://github.com/LadybirdBrowser/ladybird/issues/371#issuecomment-2616415434
   env.NIX_LDFLAGS = "-lGL -lfontconfig";
+
+  # On Linux, LibMediaCodecs dlopen()s FFmpeg by soname (libavcodec.so.N, libswresample.so.N) instead of
+  # linking it, and upstream adds FFmpeg's directory to the install RPATH so it can be found. Since nothing
+  # links FFmpeg, fixupPhase's --shrink-rpath drops that entry, WebContent can't load FFmpeg and every tab
+  # crashes on startup. Put the directory back after shrinking; this also keeps FFmpeg in the runtime closure.
+  postFixup = ''
+    for f in $out/lib/liblagom-mediacodecs.so.*; do
+      [ -L "$f" ] && continue
+      patchelf --add-rpath ${lib.getLib ladybirdFFmpeg}/lib "$f"
+    done
+  '';
+
+  # Smoke test: SystemProbe loads the bundled FFmpeg the same way WebContent does, without a GUI or sandbox.
+  doInstallCheck = true;
+  installCheckPhase = ''
+    runHook preInstallCheck
+
+    probe_log=$($out/libexec/SystemProbe 2>&1 || true)
+    echo "$probe_log"
+    if ! grep -q '"bundled_ffmpeg":{' <<<"$probe_log"; then
+      echo "FFmpeg can't be loaded at runtime; WebContent would crash" >&2
+      exit 1
+    fi
+
+    runHook postInstallCheck
+  '';
 
   passthru = { inherit sources llvm-libc; };
 
